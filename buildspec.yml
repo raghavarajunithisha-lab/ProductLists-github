@@ -1,0 +1,38 @@
+version: 0.2
+
+env:
+  variables:
+    IMAGE_REPO_NAME: "myapp-backend"
+    AWS_DEFAULT_REGION: "us-east-1"
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 18
+    commands:
+      - echo "Install jq if available..."
+      - yum -y install jq || true
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - aws --version
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      - REPO_URI=$(aws ecr describe-repositories --repository-names "$IMAGE_REPO_NAME" --region $AWS_DEFAULT_REGION --query "repositories[0].repositoryUri" --output text)
+      - IMAGE_TAG=${CODEBUILD_RESOLVED_SOURCE_VERSION:0:7}
+      - IMAGE_URI=$REPO_URI:$IMAGE_TAG
+      - echo "IMAGE_URI=$IMAGE_URI" > imageinfo.txt
+  build:
+    commands:
+      - echo Building Docker image...
+      - cd backend
+      - docker build -t $IMAGE_URI .
+      - docker images
+  post_build:
+    commands:
+      - echo Pushing image to ECR...
+      - docker push $IMAGE_URI
+      - printf '[{"name":"backend","imageUri":"%s"}]' "$IMAGE_URI" > imagedefinitions.json
+artifacts:
+  files:
+    - imagedefinitions.json
+    - imageinfo.txt
